@@ -1,6 +1,6 @@
 # Skill "urbanizaciones" para Claude
 
-Skill para **diseñar, revisar y graficar urbanizaciones** (fraccionamientos, lotizaciones) con Claude, según la práctica de Arbieto / Distrito 5 Angostura (Cochabamba, Bolivia) y la **OM 1061/91**.
+Skill para **diseñar, revisar y graficar urbanizaciones** (fraccionamientos, lotizaciones) con Claude, (Cochabamba, Bolivia) y la **OM 1061/91**.
 
 ## Qué hace
 - **Anteproyecto automático** a partir del perímetro (CSV, DXF o KML): manzanas, lotes de 12 × 25 = 300 m², calles, área verde y equipamiento. Genera un DXF en coordenadas UTM reales, el cuadro de áreas y un resumen.
