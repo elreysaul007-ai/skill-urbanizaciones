@@ -36,7 +36,7 @@ Skill para **diseñar, revisar y graficar urbanizaciones** (fraccionamientos, lo
 
 ### En Claude Code
 ```powershell
-git clone https://github.com/TU_USUARIO/skill-urbanizaciones.git "$env:USERPROFILE\.claude\skills\urbanizaciones"
+git clone https://github.com/elreysaul007-ai/skill-urbanizaciones.git "$env:USERPROFILE\.claude\skills\urbanizaciones"
 ```
 ```powershell
 pip install ezdxf shapely matplotlib
