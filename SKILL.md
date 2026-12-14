@@ -19,6 +19,7 @@ Lee antes de diseñar:
 - `references/estilo-planos.md`: cómo se ven sus láminas (A1, panel de ubicación, tablas, colores, rótulos) y sus patrones de diseño.
 - `references/arcgis-pro.md`: el modelo de datos de su geodatabase (Predio, Manzano, Area_Verde…), las etiquetas Arcade y la lámina A0. También la relación de superficies sobre el área útil, la franja de seguridad de 15 m y la lotización manual en ArcGIS.
 - `references/graficacion-arcgis-video.md`: **formato de graficación en ArcGIS Pro** sacado del video "FORMATO DE URBANIZACION" (La Florida, abril 2026). Cubre el Excel de cesiones 20/5/15/60, las capas (MANZANOS, LOTES, EJE_DE_VIA, RADIO, TRIANGULACION, LOTES_SplitLine, vértices), Divide y Sequential Numbering, esquinas Fillet R=5 m, etiquetas ("LOTE Nº n / 300.00 m²", "Mz-A", "CALLE INNOMINADA/COMPARTIDA DE 10.00 mts."), la lámina con croquis de ubicación, relación de superficies, tabla de coordenadas, referencias y la exportación a PDF. Léela antes de graficar o armar cualquier lámina en ArcGIS.
+- `references/edicion-vivo-autocad.md`: correcciones en vivo en AutoCAD a partir de capturas marcadas (plano TREN, 2026-12-14). Cubre los criterios aprendidos, la librería `scripts/urb_vivo.lsp` y la regeneración de las tablas.
 - `references/lotizacion-manual-autocad.md`: el método manual en AutoCAD, tomado de un video de lotización. Cubre manzana módulo, ALIGN a la calle existente, ajuste al lindero, BOUNDARY, numeración y cuadros. También explica las herramientas `scripts/urb_tools.lsp` (MODLOTE, NUMLOTES, CUADROMZ, CUADROCOORD) y cómo llamarlas desde el MCP.
 
 ## 1. Datos que hay que pedir (solo los que falten)
@@ -43,7 +44,26 @@ Lee antes de diseñar:
 > 4. **Sin manzanas sueltas**: una manzana triangular de 1–2 lotes en una esquina se une a la vecina y desaparece la calle entre ambas. Los lotes pueden pasar de 300 m² o quedar algo por debajo, pero **nunca menos de 200 m²**.
 > 5. Si estas reglas bajan la cesión por debajo de 38%, díselo con los números (en el ejemplo quedó en 35.18%) y ofrece la corrección, por ejemplo pasar 1–2 lotes al equipamiento.
 >
-> Comando típico con todas las reglas: `lotizar.py util.csv --geojson --alinear-con U2-U3 --ancho-calle-existente 15 --av-al-fondo --fusionar-chicas 2 --cerrar-vias-muertas`
+> **Más reglas del proyectista (urbanización TREN V5, 2026-12-13)**:
+> 6. **Entrada principal de 12 m**: la calle perpendicular al frente (tren/carretera) más central sale con 12 m y va del frente al fondo (`--entrada-principal --colectora 12`). Las demás calles son de 9 m.
+> 7. **Ochaves (R=5 m) SOLO en cruces de dos vías.** Las esquinas de manzana que chocan con el lindero del predio quedan vivas, en ángulo recto. `lotizar.py` ya lo hace solo.
+> 8. **Lotes**: 300 m² por defecto; mínimo 200 y máximo 399.99 (`--lote-min 200 --lote-max 399.99`); los de esquina con al menos 250 m².
+> 9. **Retoques típicos que pide después** (se hacen en vivo en la gdb, ver `references/arcgis-pro.md` § "Ediciones en vivo"):
+>    - Área verde suelta al costado de un lote de fin de fila: fusionarla con ese lote, sin ochave, y partir el conjunto en 2 lotes de igual área (corte paralelo a los linderos de los lotes); luego renumerar el manzano.
+>    - Calle lateral que solo sirve a la cabecera de un manzano contra el lindero: eliminarla. Su franja (más la AV suelta del otro lado) se reparte entre los dos lotes de cabecera, cortando en línea con el fondo común de esos lotes; si una mitad queda bajo 200 m², preguntar (la opción que eligió el proyectista fue agrandar el lote vecino aunque pase de 399.99 y hacer un lote nuevo con la otra mitad).
+>    - Muescas o escalones que quedan en un lote: cortarlos prolongando en línea recta el borde de la calle (buffer del eje extendido) hasta el lindero, para que el lote sea regular.
+>
+> **Reglas del plano TREN en AutoCAD (2026-12-14, detalle en `references/edicion-vivo-autocad.md`)**:
+> 10. **Ninguna calle entre la cabecera de una manzana y el lindero**: se elimina, la manzana llega al lindero y los lotes de cabecera absorben la franja (prolonga en línea recta los bordes de calle y las divisiones hasta el lindero).
+> 11. **Toda AV suelta junto a un lote se vuelve lote**: se fusiona con el lote, sin ochave, se parte en 2 lotes iguales y se renumera la manzana.
+> 12. **Cabeceras grandes (400–525 m²)**: se juntan los 2 lotes de cabecera y se sacan **3 lotes iguales**. El proyectista acepta lotes de ~240 m² en cabecera.
+> 13. **Ochaves R=5**: los 4 en cada cruce (revisa que no falte ninguno) y también donde una calle llega a la **franja de seguridad** del tren. Se quitan si la calle desaparece y la esquina queda contra el lindero.
+> 14. **Cesiones juntas al fondo**: AV y equipamiento en una sola zona. El **equipamiento va pegado al lindero, 5.00 % exacto, como franja a lo largo de la calle**, y el AV detrás. Puede eliminarse una manzana chica del fondo para lograrlo.
+> 15. **La cesión total puede quedar en ~37 %** si las vías bajan al quitar calles muertas, siempre que AV ≥ 15 % y equipamiento = 5 %. Repórtalo.
+> 16. Después de cada cambio, actualiza la **relación de superficies** de la lámina (tablas de lotes por manzana, totales, cesión y relación). Usa la suma de los lotes.
+>
+> Comando típico con todas las reglas (1–14): `lotizar.py util.csv --geojson --alinear-con <lado del tren/carretera> --ancho-calle-existente 15 --todas-las-reglas`
+> `--todas-las-reglas` equivale a `--av-al-fondo --fusionar-chicas 2 --cerrar-vias-muertas --entrada-principal --absorber-cabeceras --av-sueltas-a-lotes --eq-franja --ochave-franja --lote-max 399.99`.
 
 Si el proyectista dice "como siempre" o "rápido", usa los valores por defecto y dilo en una línea.
 
@@ -62,6 +82,11 @@ python -I "%USERPROFILE%\.claude\skills\urbanizaciones\scripts\lotizar.py" PERIM
 - Opciones de las reglas de diseño:
   - `--av-al-fondo`: el AV y el equipamiento van a las manzanas más alejadas de la calle de `--alinear-con`. Los sobrantes del frente se convierten en lotes o se suman al lote vecino.
   - `--fusionar-chicas N`: une las manzanas de N lotes o menos a la vecina de su fila, sin la calle intermedia. Reparte el terreno en lotes de igual área, sin bajar de `--lote-min`.
+  - `--absorber-cabeceras` (regla 10/12): si al otro lado de la calle de cabecera no hay lotes, la calle desaparece. La franja hasta el lindero se reparte entre 1 o 2 lotes de cabecera por fila, eligiendo el reparto más cercano a 300 m². Así 2 lotes grandes pasan a 3.
+  - `--av-sueltas-a-lotes` (regla 11): todo remanente pegado al costado de un lote se fusiona con ese lote (o con el lote y su vecino) y se parte en lotes iguales con frente ≥ 8 m. Además, las astillas de AV menores de 200 m² que quedan tras cerrar las calles muertas se pegan al lote vecino.
+  - `--eq-franja` (regla 14): junta AV y equipamiento en la zona de cesión del fondo. El equipamiento es la franja de abajo de esa zona, pegada al lindero, con área exacta.
+  - `--ochave-franja` (regla 13): pone ochave R=5 también donde una calle llega a la franja del tren o a la calle de `--alinear-con`.
+  - El stderr informa cuántas veces actuó cada regla (`Regla cabeceras_sin_calle: 4`…).
   - `--cerrar-vias-muertas`: divide las calles en celdas de la grilla. Un tramo se queda si da frente a lotes; un cruce, si une al menos dos tramos que se quedan. El resto pasa a AV. Una segunda pasada aprovecha esa AV para liberar manzanas y ganar lotes.
 - **Optimiza solo** salvo que se den `--angulo` o `--sin-optimizar`. Con `--alinear-con`, el ángulo queda fijo y solo prueba desfases de la rejilla:
   - Prueba unas 60 variantes: el lado largo, la dirección de cada lado del perímetro, ángulos cada 15° y desfases de la rejilla.
@@ -110,7 +135,8 @@ Entrega la lista de observaciones con la manzana, el lote y la corrección propu
   - Mapas de ubicación departamental y provincial.
   - Imagen de ubicación (Esri World Imagery en UTM 19S).
   - Título, propietario, detalle por manzanos, relación de áreas, coordenadas, perfil de vía, técnico, sello, escala y fecha.
-- Imprimir a PDF con `-PLOT` por LISP. Ojo: `exportar_pdf` del MCP dio PDF en blanco en Layout.
+- Imprimir a PDF con `-PLOT` por LISP. Ver la memoria de planos en Layout: `exportar_pdf` del MCP dio PDF en blanco en Layout.
+- **Correcciones en vivo sobre un plano abierto** (el proyectista manda una captura marcada): carga `scripts/urb_vivo.lsp` y sigue `references/edicion-vivo-autocad.md`. Ahí están cómo leer sus marcas, las funciones (`urbv:partir`, `urbv:unir-mz`, `urbv:renumerar`, `urbv:dibujar-lotes`, `urbv:ochave`, `urbv:sombrear`, `urbv:imagenes`), cómo regenerar las tablas del Layout y las trampas: mayúsculas en AutoLISP, `entmake` que cae en el Layout y PEDIT que se cuelga.
 - Para corregir o renumerar en AutoCAD después de ajustes manuales, carga `scripts/urb_tools.lsp` y usa sus funciones `urb:*` con `ejecutar_lisp`, según `references/lotizacion-manual-autocad.md`.
 - Antes de sobrescribir un DWG o PDF existente, pregunta.
 
@@ -152,8 +178,13 @@ import arcgis_vivo as av; importlib.reload(av)
 2. **Franja y perímetro útil**:
    - `r = av.franja_restriccion(mapa, "LOTE", "tren", gdb, 15, csv_util)` carga Franja, Franja_de_Seguridad y Perimetro_Util, y escribe el CSV.
    - `r["lado_frente"]` es el lado que da a la línea, para `--alinear-con`.
-3. **Lotizar** en Bash con `lotizar.py csv_util --geojson --alinear-con <lado_frente> --ancho-calle-existente 15 --av-al-fondo --fusionar-chicas 2 --cerrar-vias-muertas`. Mira la vista previa.
+3. **Lotizar** en Bash con `lotizar.py csv_util --geojson --alinear-con <lado_frente> --ancho-calle-existente 15 --todas-las-reglas`. Mira la vista previa. Trabaja en una carpeta nueva por versión (`urbanizacion_vN`) para no pisar las anteriores.
 4. **Recargar**: `av.recargar(mapa, gdb, carpeta_geojson, ubic)` vacía la gdb y carga capa por capa, con pausas. El Perímetro queda como el polígono útil.
+   - `ubic` = dict(DEPARTAMENTO, PROVINCIA, SECCION, MUNICIPIO, DISTRITO, ZONA, OTB, FUNCION="RESIDENCIAL", PROPIETARIO).
+   - `recargar` **no** recarga Radio ni Triangulacion: vacíalas y cárgalas aparte con `planimetria_arcgis.cargar_geojson`.
+   - Franja_de_Seguridad puede quedar vacía: insértale la intersección buffer ∩ terreno.
+   - `pa.cotas_predio(gdb)` **duplica** si no vacías antes `Cota_Predio` (TruncateTable).
+   - Para cargar las capas con simbología en el mapa del proyectista sin tocar sus capas: `layer.saveACopy(x.lyrx)` desde el .aprx generado y `mapa.addLayer(LayerFile)`. La lámina: `av.importar_lamina(aprx, "PLANO URB X")`.
 5. **Lámina**: `av.actualizar_lamina("PLANO URB X", gdb, r["mensura"], r["franja"], png, pdf)`.
    - Llena la relación de superficies (mensura 100.00% y el resto sobre el útil) y los cuadros.
    - Elige la escala y anima el marco del mapa.
@@ -180,6 +211,9 @@ import arcgis_vivo as av; importlib.reload(av)
   - AV y equipamiento al fondo.
   - Ninguna calle que solo lleve a AV o equipamiento.
   - Ninguna manzana suelta de 1–2 lotes.
+  - Ninguna AV suelta junto a un lote y ninguna calle entre la cabecera y el lindero.
+  - Los 4 ochaves en cada cruce y en la llegada a la franja del tren, y ningún ochave contra el lindero.
+  - Equipamiento pegado al lindero y junto al AV, en una sola zona al fondo.
   - El perímetro respeta la franja de 15 m.
 
 ## Aprendizajes pendientes
@@ -187,10 +221,22 @@ import arcgis_vivo as av; importlib.reload(av)
 - El generador no hace ochavos ni calles curvas por pendiente (estilo Bombori). En terrenos con pendiente, recorta antes las zonas con más de 30° y las quebradas.
 - Desde el 2026-12-10 el generador crea Radio y Triangulacion (GeoJSON + gdb, rotulados por la plantilla); aún no crea Esquina ni los lotes de cabecera de ~450 m² girados a la calle transversal. Cómo los hace el proyectista a mano (Fillet de 5 m en MANZANOS, arco en RADIO, diagonal en TRIANGULACION): `references/graficacion-arcgis-video.md`.
 - Los perfiles de vía de la plantilla son los de Vía Oceánica (6, 9, 10 y 20 m). Ocúltalos con `--sin-perfiles` si no corresponden.
-- Las reglas de diseño del recuadro de la sección 1 y el trabajo en vivo (4c) salen del ejemplo LOTE del 2026-12-08, en un proyecto de prueba (polígono LOTE y capa tren). Versiones:
+- Las reglas de diseño del recuadro de la sección 1 y el trabajo en vivo (4c) salen del ejemplo LOTE del 2026-12-08, en el proyecto <proyecto ArcGIS de prueba> (polígono LOTE y capa tren). Versiones:
   - v2: 102 lotes (franja recortada).
   - v3: 101 lotes, frente al tren y AV al fondo.
   - v4: 107 lotes, sin calles muertas y con la manzana C unida a la B.
 - `--cerrar-vias-muertas` puede dejar una calle que corre entre dos AV si en un extremo da frente a algún lote: revísalo en la vista previa.
 - Con `--alinear-con`, el equipamiento puede quedar bajo el 5% (3.5% en el ejemplo), porque `tomar` pasa lotes enteros: revísalo.
+- **Exportar la lámina tras recargar sale en blanco** si se exporta enseguida: cambia `mapFrame.camera.scale *= 1.0001`, espera 3–4 s y repite hasta que el PNG pese lo normal (~1 MB a 60 dpi). `actualizar_lamina(..., pdf=...)` exporta antes de que dibuje: vuelve a exportar el PDF al final.
+- `actualizar_lamina` necesita la mensura y la franja reales (`terreno.area`, `franja.area`); si no, la relación pone mensura = útil y franja 0.
+- Con `--alinear-con` y la entrada de 12 m el AV tiende a quedar en 12.5–13% (TREN V5: 104–106 lotes, cesión 36.7–38.3%). Avísalo y ofrece pasar lotes del fondo a AV.
+- Desde el 2026-12-14 `lotizar.py --todas-las-reglas` aplica las reglas 10–14. Prueba sobre el perímetro TREN (`urb_tren_v1/util.csv`, `--alinear-con U3-U4`):
+  - Antes: 104 lotes, AV 13.1 %, 7 AV sueltas.
+  - Después: 104–105 lotes, AV 15.1–15.5 %, equipamiento 5.00 % pegado al lindero, vías 18.1 %, cesión 38.2–38.6 %, sin AV sueltas.
+  - Con las opciones viejas el resultado no cambia.
+  - Lo que aún no hace:
+    - Eliminar una manzana chica rodeada de cesión (la Mz-H que quitó el proyectista).
+    - Las cuñas de borde de 200–260 m² cuya punta da a la calle: el corte deja frentes de menos de 8 m y se quedan como AV.
+    - Sin `--alinear-con` el diseño no tiene frente, y las reglas 13–14 rinden menos.
+  - Los retoques finales van en vivo con `urb_vivo.lsp`.
 - Anota aquí cada corrección que haga el proyectista en un proyecto real.

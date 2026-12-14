@@ -137,6 +137,15 @@ def disenar(site_utm, a, verts=None):
     xs, x = [], minx + a.desfase_x
     while x < maxx:
         xs.append(x); x += L + a.via
+    anchos_v = [a.via] * len(xs)  # ancho de la calle ANTES de cada manzana (indice 0 sin uso)
+    if getattr(a, "entrada_principal", False) and len(xs) > 2:
+        # calle perpendicular al frente mas cercana al centro del terreno -> colectora (entrada principal)
+        cx = (minx + maxx) / 2
+        k = min(range(1, len(xs)), key=lambda i: abs(xs[i] - a.via / 2 - cx))
+        xs = [v + (a.colectora - a.via if i >= k else 0) for i, v in enumerate(xs)]
+        anchos_v[k] = a.colectora
+        while xs and xs[-1] >= maxx:
+            xs.pop(); anchos_v.pop()
     ys, y, j = [], miny + a.desfase_y, 0
     anchos_h = []
     while y < maxy:
@@ -159,8 +168,9 @@ def disenar(site_utm, a, verts=None):
     # ejes de vias (en coordenadas locales)
     ejes = []
     for i, x0 in enumerate(xs[1:]):
-        xc = x0 - a.via / 2
-        ejes.append((LineString([(xc, miny - 10), (xc, maxy + 10)]), a.via))
+        w = anchos_v[i + 1]
+        xc = x0 - w / 2
+        ejes.append((LineString([(xc, miny - 10), (xc, maxy + 10)]), w))
     for jy, y0 in enumerate(ys[1:]):
         w = anchos_h[jy]
         yc = y0 - w / 2
@@ -170,7 +180,7 @@ def disenar(site_utm, a, verts=None):
     X = sorted(set([v for x in xs for v in (x, x + L)] + [minx - 1, maxx + 1]))
     Y = sorted(set([v for y in ys for v in (y, y + D)] + [miny - 1, maxy + 1]))
     return {"ang": ang, "c": c, "site": site, "manzanas": manzanas, "ejes": ejes, "calle_local": calle_local,
-            "grilla": (X, Y)}
+            "grilla": (X, Y), "acceso": acceso}
 
 
 def cortar_x(R, n):
@@ -294,6 +304,195 @@ def rescatar_frente(d, a):
                     l["geom"] = u; continue
             nuevos.append(g)
         m["rem"] = nuevos
+
+
+# ---------------------------------------------------------------- reglas TREN (el proyectista, 2026-12-14)
+def _k_lotes(A, a):
+    """Cuantos lotes iguales caben en A: cerca del lote tipo, sin bajar de --lote-min ni pasar --lote-max."""
+    k = max(1, int(A / (a.frente * a.fondo) + 0.5))
+    while k > 1 and A / k < a.lote_min:
+        k -= 1
+    while A / k > a.lote_max:
+        k += 1
+    return k
+
+
+def _repartir(m, sel, extra, d, a):
+    """Une los lotes 'sel' (misma fila) con 'extra' y parte el conjunto en lotes de igual area
+    con cortes paralelos a los costados (x = cte). Devuelve True si quedo hecho."""
+    lado = sel[0]["lado"]
+    U = mayor(unary_union([l["geom"] for l in sel] + [extra]).buffer(0.01, join_style=2).buffer(-0.01, join_style=2))
+    if U is None or len(partes(unary_union([l["geom"] for l in sel] + [extra]).buffer(0.01))) != 1:
+        return False
+    x0, y0, x1, y1 = m["rect"]
+    site = d.get("acceso", d["site"])
+    k = _k_lotes(U.area, a)
+    while k >= 1:
+        if U.area / k <= a.lote_max:
+            piezas = cortar_x(U, k) if k > 1 else [U]
+            nuevos = [evaluar({"geom": g, "lado": lado, "k": sel[0]["k"]}, site, a, y0, y1)
+                      for g in piezas if g is not None]
+            if len(nuevos) == k and all(l["ok"] for l in nuevos):
+                for l in sel:
+                    m["lotes"].remove(l)
+                m["lotes"] += nuevos
+                m["clip"] = unary_union([m["clip"], extra])
+                return True
+        k -= 1
+    return False
+
+
+def _grupos(m, l):
+    """[l] y [l, su vecino de fila] (el lote que comparte costado con l): grupos a repartir con un sobrante."""
+    yield [l]
+    vec = [v for v in m["lotes"] if v is not l and v["lado"] == l["lado"]
+           and v["geom"].buffer(0.05).intersection(l["geom"]).area > 0.5]
+    for v in vec:
+        yield [l, v]
+
+
+def _bandas(m, a):
+    """Franja en y de cada fila de lotes de la manzana: {'S': (ya, yb), 'N': (ya, yb)}."""
+    x0, y0, x1, y1 = m["rect"]
+    lados = {l["lado"] for l in m["lotes"]}
+    if lados == {"S", "N"}:
+        return {"S": (y0, (y0 + y1) / 2), "N": ((y0 + y1) / 2, y1)}
+    if lados == {"S"}:
+        return {"S": (y0, y0 + a.fondo)}
+    if lados == {"N"}:
+        return {"N": (y1 - a.fondo, y1)}
+    return {}
+
+
+def absorber_cabeceras(d, a):
+    """Regla 10/12: la calle que solo bordea la cabecera de una manzana (al otro lado no hay lotes,
+    solo lindero o AV suelta) se elimina. La manzana llega al lindero; la franja se reparte entre los
+    lotes de cabecera (1 o 2 por fila), que se parten en lotes iguales cercanos al tipo."""
+    d.setdefault("sin_via", [])
+    site = d["site"]
+    minx, _, maxx, _ = site.bounds
+    hecho = 0
+    for m in list(d["manzanas"]):
+        if m not in d["manzanas"] or not m["lotes"]:
+            continue
+        x0, y0, x1, y1 = m["rect"]
+        fila_mz = [n for n in d["manzanas"] if n is not m and abs(n["rect"][1] - y0) < 0.5]
+        for derecha in (True, False):
+            lado_x = [n for n in fila_mz if (n["rect"][0] >= x1 - 0.5 if derecha else n["rect"][2] <= x0 + 0.5)]
+            if any(n["lotes"] for n in lado_x):
+                continue  # al otro lado hay lotes: la calle sirve
+            xa, xb = (x1, maxx + 1) if derecha else (minx - 1, x0)
+            otros = unary_union([n["clip"] for n in d["manzanas"] if n is not m and n not in lado_x] or [Polygon()])
+            R = box(xa, y0, xb, y1).intersection(site).difference(otros).difference(m["clip"])
+            R = mayor(R.buffer(0.01, join_style=2).buffer(-0.01, join_style=2)) if R.area > 1 else None
+            if R is None or R.area < 20 or R.distance(m["clip"]) > 0.05:
+                continue
+            for lado, (ya, yb) in _bandas(m, a).items():
+                banda = mayor(R.intersection(box(xa - 1, ya, xb + 1, yb)))
+                if banda is None or banda.area < 1:
+                    continue
+                fila = sorted([l for l in m["lotes"] if l["lado"] == lado], key=lambda l: l["geom"].centroid.x,
+                              reverse=derecha)
+                mejor = None
+                for g in (1, 2):  # cabecera sola o junto con su vecino: el reparto mas cercano al lote tipo
+                    if len(fila) < g:
+                        break
+                    A = sum(l["geom"].area for l in fila[:g]) + banda.area
+                    k = _k_lotes(A, a)
+                    dev = abs(A / k - a.frente * a.fondo)
+                    if mejor is None or dev < mejor[0] - 1:
+                        mejor = (dev, g)
+                if mejor and _repartir(m, fila[:mejor[1]], banda, d, a):
+                    R = R.difference(banda)
+            resto = [p for p in partes(R.buffer(-0.01).buffer(0.01)) if p.area > 0.5]
+            m["rem"] += resto
+            m["clip"] = unary_union([m["clip"]] + resto)
+            for n in lado_x:  # AV suelta del otro lado de la calle eliminada
+                if n["clip"].intersects(box(xa, y0, xb, y1)):
+                    d["manzanas"].remove(n)
+            d["sin_via"].append(box(xa, y0, xb, y1).intersection(site))
+            hecho += 1
+    return hecho
+
+
+def av_sueltas_a_lotes(d, a):
+    """Regla 11: un remanente (AV suelta) pegado al COSTADO de un lote se fusiona con el, sin ochave,
+    y el conjunto se parte en lotes iguales (2 si alcanza). Lo que no cumple sigue siendo AV."""
+    n = 0
+    for m in d["manzanas"]:
+        if not m["lotes"]:
+            continue
+        quedan = []
+        for g in sorted(m["rem"], key=lambda g: -g.area):
+            if g.area < 1:
+                continue
+            cand = []
+            for l in m["lotes"]:
+                comun = l["geom"].boundary.intersection(g.buffer(0.05))
+                if comun.length < 2.0:
+                    continue
+                bx0, by0, bx1, by1 = comun.bounds
+                if (by1 - by0) < (bx1 - bx0):
+                    continue  # toca por el fondo, no por el costado
+                cand.append((comun.length, l))
+            if any(_repartir(m, sel, g, d, a) for _, l in sorted(cand, key=lambda t: -t[0]) for sel in _grupos(m, l)):
+                n += 1
+            else:
+                quedan.append(g)
+        m["rem"] = quedan
+    return n
+
+
+def pegar_astillas(d, ces, a):
+    """Astillas de AV (< --lote-min, p. ej. remates de calle contra el lindero) pegadas a un lote:
+    se suman a ese lote, o se reparten con el si pasa de --lote-max."""
+    n = 0
+    quedan = []
+    for g in ces["av"]:
+        if g.area >= a.lote_min or g.area < 0.5:
+            quedan.append(g); continue
+        cand = []
+        for m in d["manzanas"]:
+            for l in m["lotes"]:
+                c = l["geom"].boundary.intersection(g.buffer(0.05)).length
+                if c > 2.0:
+                    cand.append((c, m, l))
+        if any(_repartir(m, sel, g, d, a) for _, m, l in sorted(cand, key=lambda t: -t[0]) for sel in _grupos(m, l)):
+            n += 1
+        else:
+            quedan.append(g)
+    ces["av"] = quedan
+    return n
+
+
+def equipamiento_en_franja(d, ces, a):
+    """Regla 14: AV y equipamiento en una sola zona al fondo; el equipamiento es la franja de esa zona
+    a lo largo de su calle de abajo (hacia el frente), pegada al lindero, con el area exacta."""
+    obj = ces["obj_eq"]
+    if obj <= 0:
+        return False
+    site = d["site"]
+    zona = unary_union(ces["av"] + ces["eq"]).buffer(0.05, join_style=2).buffer(-0.05, join_style=2)
+    cands = [p for p in partes(zona) if p.area > obj * 1.3 and p.distance(site.exterior) < 0.5]
+    if not cands:
+        return False
+    Z = max(cands, key=lambda p: p.area)
+    zx0, zy0, zx1, zy1 = Z.bounds
+    lo_, hi = zy0, zy1
+    for _ in range(60):
+        h = (lo_ + hi) / 2
+        if Z.intersection(box(zx0 - 1, zy0 - 1, zx1 + 1, h)).area < obj:
+            lo_ = h
+        else:
+            hi = h
+    eq = Z.intersection(box(zx0 - 1, zy0 - 1, zx1 + 1, (lo_ + hi) / 2))
+    if len(partes(eq)) != 1 or eq.distance(site.exterior) > 0.5 or abs(eq.area - obj) > 0.5:
+        return False
+    eq = mayor(eq)
+    resto = unary_union(ces["av"] + ces["eq"]).difference(eq.buffer(0.001))
+    ces["eq"] = [eq]
+    ces["av"] = [p for p in partes(resto.buffer(-0.01, join_style=2).buffer(0.01, join_style=2)) if p.area > 0.5]
+    return True
 
 
 def anchos_lotes(a):
@@ -506,6 +705,44 @@ def asignar_cesiones(d, a, area_total, av_extra=0.0):
             "pct_total_req": pct_total, "pct_av_norma": pct_av_norma, "pct_eq_norma": pct_eq}
 
 
+def REGLAS_NUEVAS(a):
+    return any(getattr(a, k, False) for k in ("absorber_cabeceras", "av_sueltas_a_lotes", "eq_franja"))
+
+
+def construir(site_utm, a, verts, T, av_extra=0.0):
+    d = disenar(site_utm, a, verts)
+    reg = d["reglas"] = {}
+    if a.av_al_fondo:
+        rescatar_frente(d, a)
+    if a.fusionar_chicas:
+        fusionar_chicas(d, a)
+    if getattr(a, "absorber_cabeceras", False):
+        reg["cabeceras_sin_calle"] = absorber_cabeceras(d, a)
+    if getattr(a, "av_sueltas_a_lotes", False):
+        reg["av_sueltas_a_lotes"] = av_sueltas_a_lotes(d, a)
+    ces = asignar_cesiones(d, a, T, av_extra)
+    if a.cerrar_vias_muertas:
+        muertas = vias_muertas(d, a)
+        ces["av"] += muertas
+        d.setdefault("sin_via", []).extend(muertas)
+        ces["vias_muertas_m2"] = sum(g.area for g in muertas)
+    if getattr(a, "av_sueltas_a_lotes", False):
+        reg["astillas_a_lotes"] = pegar_astillas(d, ces, a)
+    if getattr(a, "eq_franja", False):
+        reg["equipamiento_en_franja"] = equipamiento_en_franja(d, ces, a)
+    return d, ces
+
+
+def generar(site_utm, a, verts, T):
+    """Diseno completo con todas las reglas activas (y 2a pasada si hubo calles muertas)."""
+    d, ces = construir(site_utm, a, verts, T)
+    if a.cerrar_vias_muertas and ces.get("vias_muertas_m2", 0) > 1:
+        d2, ces2 = construir(site_utm, a, verts, T, ces["vias_muertas_m2"])  # el AV de calles muertas libera manzanas
+        if sum(len(m["lotes"]) for m in d2["manzanas"]) >= sum(len(m["lotes"]) for m in d["manzanas"]):
+            d, ces = d2, ces2
+    return d, ces
+
+
 def buscar_variante(site_utm, a, verts, T):
     """Prueba orientaciones (lado largo, cada lado del perimetro, cada 15 grados) y desfases;
     elige la de mas lotes con la cesion mas cercana al objetivo. Devuelve una copia de a."""
@@ -526,8 +763,11 @@ def buscar_variante(site_utm, a, verts, T):
             for dy in dys:
                 b = copy.copy(a); b.angulo, b.desfase_x, b.desfase_y = ang, dx, dy
                 try:
-                    d = disenar(site_utm, b, verts)
-                    ces = asignar_cesiones(d, b, T)
+                    if REGLAS_NUEVAS(b):
+                        d, ces = generar(site_utm, b, verts, T)
+                    else:
+                        d = disenar(site_utm, b, verts)
+                        ces = asignar_cesiones(d, b, T)
                 except Exception:
                     continue
                 res = sum(l["geom"].area for m in d["manzanas"] for l in m["lotes"])
@@ -603,6 +843,15 @@ def redondear_manzanas(d, a):
             red = mayor(red) if not isinstance(red, Polygon) else red
             if red is None or red.is_empty or red.area < raw.area * 0.97:
                 red = raw  # manzana muy angosta o irregular: se deja con esquinas vivas
+            else:
+                # ochave SOLO en cruces de dos vias: las esquinas que tocan el lindero del predio quedan vivas
+                borde = d["site"].exterior
+                if getattr(a, "ochave_franja", False) and d.get("calle_local") is not None:
+                    # la franja de seguridad / calle existente del frente cuenta como via: alli SI hay ochave
+                    borde = borde.difference(d["calle_local"].buffer(1.0, cap_style=2))
+                cortes = [p for p in partes(raw.difference(red)) if p.area > 0.01 and p.distance(borde) > 0.5]
+                red = raw.difference(unary_union(cortes)) if cortes else raw
+                red = mayor(red) if not isinstance(red, Polygon) else red
         m["redondeada"] = red
         if red is not raw:
             for l in m["lotes"]:
@@ -916,6 +1165,7 @@ def main():
     ap.add_argument("--lotes-fila", type=int, default=8, help="lotes por fila de manzana (8 -> manzana 96 x 50 m)")
     ap.add_argument("--via", type=float, default=9.0, help="ancho de calle local (m)")
     ap.add_argument("--colectora", type=float, default=12.0, help="ancho de colectora (m)")
+    ap.add_argument("--entrada-principal", action="store_true", help="la calle perpendicular al frente mas central sale con el ancho de --colectora (entrada principal)")
     ap.add_argument("--colectora-cada", type=int, default=0, help="cada cuantas calles horizontales va una colectora (0 = ninguna)")
     ap.add_argument("--angulo", type=float, default=None, help="orientacion de manzanas en grados (por defecto: lado largo del terreno)")
     ap.add_argument("--alinear-con", help="lado del perimetro que es calle existente, p. ej. P3-P4: "
@@ -940,6 +1190,20 @@ def main():
                     help="manzanas con N lotes o menos se unen a la vecina de su fila y se elimina la calle entre ambas")
     ap.add_argument("--cerrar-vias-muertas", action="store_true",
                     help="tramos de calle que no dan a ningun lote pasan a area verde (y se ganan lotes)")
+    ap.add_argument("--absorber-cabeceras", action="store_true",
+                    help="regla 10/12: sin calle entre la cabecera de una manzana y el lindero; la franja pasa a los "
+                         "lotes de cabecera, que se parten en lotes iguales (p. ej. 2 lotes grandes -> 3)")
+    ap.add_argument("--av-sueltas-a-lotes", action="store_true",
+                    help="regla 11: AV suelta al costado de un lote se fusiona con el y se parte en lotes iguales")
+    ap.add_argument("--eq-franja", action="store_true",
+                    help="regla 14: AV y equipamiento en una zona al fondo; equipamiento = franja a lo largo de la "
+                         "calle de abajo de esa zona, pegada al lindero, con el 5%% exacto")
+    ap.add_argument("--ochave-franja", action="store_true",
+                    help="regla 13: ochave R tambien donde una calle llega a la franja de seguridad / calle existente")
+    ap.add_argument("--todas-las-reglas", dest="todas_reglas", action="store_true",
+                    help="todas las reglas del proyectista: --av-al-fondo --fusionar-chicas 2 --cerrar-vias-muertas "
+                         "--entrada-principal --absorber-cabeceras --av-sueltas-a-lotes --eq-franja --ochave-franja "
+                         "--lote-max 399.99")
     ap.add_argument("--sin-optimizar", dest="optimizar", action="store_false",
                     help="no probar orientaciones/desfases: usar el lado largo (o --angulo)")
     ap.add_argument("--norma", action="store_true",
@@ -962,6 +1226,12 @@ def main():
                     help="rotulos: florida = 'LOTE Nº n / 300.00 m²', 'Mz-A', 'CALLE INNOMINADA/COMPARTIDA DE x mts.' "
                          "(video FORMATO DE URBANIZACION); clasico = 'Lote n / Sup.= ...', 'Calle de 9 mts.'")
     a = ap.parse_args()
+    if a.todas_reglas:
+        a.av_al_fondo = a.cerrar_vias_muertas = a.entrada_principal = True
+        a.absorber_cabeceras = a.av_sueltas_a_lotes = a.eq_franja = a.ochave_franja = True
+        a.fusionar_chicas = a.fusionar_chicas or 2
+        if a.lote_max == 600.0:
+            a.lote_max = 399.99
 
     verts = leer_perimetro(a.perimetro, a.capa)
     site_utm = Polygon([(e, n) for _, e, n in verts])
@@ -973,25 +1243,11 @@ def main():
 
     if a.optimizar and a.angulo is None:
         a = buscar_variante(site_utm, a, verts, T)
-    def construir(av_extra=0.0):
-        d = disenar(site_utm, a, verts)
-        if a.av_al_fondo:
-            rescatar_frente(d, a)
-        if a.fusionar_chicas:
-            fusionar_chicas(d, a)
-        ces = asignar_cesiones(d, a, T, av_extra)
-        if a.cerrar_vias_muertas:
-            muertas = vias_muertas(d, a)
-            ces["av"] += muertas
-            d.setdefault("sin_via", []).extend(muertas)
-            ces["vias_muertas_m2"] = sum(g.area for g in muertas)
-        return d, ces
-    d, ces = construir()
-    if a.cerrar_vias_muertas and ces.get("vias_muertas_m2", 0) > 1:
-        d2, ces2 = construir(ces["vias_muertas_m2"])  # 2a pasada: el AV de calles muertas libera manzanas
-        if sum(len(m["lotes"]) for m in d2["manzanas"]) >= sum(len(m["lotes"]) for m in d["manzanas"]):
-            d, ces = d2, ces2
+    d, ces = generar(site_utm, a, verts, T)
+    if a.cerrar_vias_muertas:
         print("Calles sin salida convertidas en AV: %.2f m2" % ces.get("vias_muertas_m2", 0), file=sys.stderr)
+    for k_, v_ in d.get("reglas", {}).items():
+        print("Regla %s: %s" % (k_, v_), file=sys.stderr)
     numerar(d, a.codigo_manzana)
     redondear_manzanas(d, a)
 

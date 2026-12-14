@@ -21,7 +21,7 @@ Skill para **diseñar, revisar y graficar urbanizaciones** (fraccionamientos, lo
 | Conocimiento: norma, estilo de planos, método paso a paso | ✅ | ✅ |
 | `lotizar.py`: DXF, vista previa PNG, cuadro de áreas | ✅ si el entorno tiene las librerías | ✅ |
 | `revisar.py`: revisar un DXF | ✅ si el entorno tiene las librerías | ✅ |
-| AutoCAD en vivo (`urb_tools.lsp`, MCP de AutoCAD) | ❌ | ✅ con AutoCAD 2021+ |
+| AutoCAD en vivo (`urb_tools.lsp`, `urb_vivo.lsp`, MCP de AutoCAD) | ❌ | ✅ con AutoCAD 2021+ |
 | ArcGIS Pro (`planimetria_arcgis.py`, `arcgis_vivo.py`) | ❌ | ✅ con ArcGIS Pro |
 
 ## Instalación
@@ -58,6 +58,12 @@ Opciones útiles:
 - `--estilo clasico`: rótulos del estilo anterior.
 - `--alinear-con P3-P4`: alinea las manzanas con una calle existente.
 - `--av-al-fondo --cerrar-vias-muertas --fusionar-chicas 2`: reglas de diseño.
+- `--todas-las-reglas`: activa todas las reglas de diseño. Además de las anteriores:
+  - Sin calles entre la cabecera de una manzana y el lindero.
+  - El AV suelta junto a un lote se vuelve lote.
+  - Las cabeceras grandes se parten en lotes iguales.
+  - Ochaves R = 5 donde una calle llega a la franja de seguridad.
+  - Equipamiento del 5% exacto en franja, pegado al lindero, junto al área verde del fondo.
 - `--geojson`: genera capas para ArcGIS Pro.
 
 Para ver todas las opciones: `python scripts\lotizar.py -h`.

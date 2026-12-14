@@ -104,3 +104,11 @@ Fuente: los proyectos de `<carpeta de planimetrías>`, analizados el 2026-12-08.
   - Su intersección con el terreno va a **Franja_de_Seguridad**.
   - Terreno − buffer = **Perimetro** (perímetro útil) y sus vértices.
   - La relación de superficies pone la mensura (terreno completo) en 100.00%, y la franja y el resto en % del útil.
+
+
+## Ediciones en vivo sobre la gdb (TREN V5, 2026-12-13)
+Todo con `execute_arcpy_code` del MCP `arcgis`, en la gdb de la urbanización (nunca en las capas del proyectista). Después de cada edición: `TruncateTable(Cota_Predio)` + `pa.cotas_predio(gdb)`, `av.actualizar_lamina(...)` y revisar un recorte del PNG.
+- **Fusionar AV + lote y partir en 2**: rectángulo del lote sin ochave = `MinimumBoundingGeometry(lote, RECTANGLE_BY_AREA)`; unión con la AV; dirección del frente = lado corto del rectángulo; bisección de una línea perpendicular al frente hasta tener dos mitades de igual área. La mitad que toca al lote anterior conserva el número; la otra entra con el siguiente y los demás números del manzano suben en 1. Borrar la AV y renumerar `Area_Verde.NRO` de 1 a n; borrar el arco de `Radio` que tocaba el lote; unir la superficie al polígono de `Manzano`.
+- **Eliminar una calle lateral**: franja = Buffer FLAT de medio ancho del eje ∩ Perímetro, más la AV suelta del otro lado y el hueco del ochave del lote de cabecera. Se corta con la prolongación del lindero común (fondo) de los dos lotes de cabecera (`geometry.cut`). Borrar el eje de `Eje_de_Via`, la AV y los radios que tocan la franja.
+- **Quitar una muesca**: buffer FLAT de medio ancho del eje de la calle **prolongado 60 m** por ambos extremos y restarlo del lote y del manzano.
+- Los cuadros, las cotas y la relación de superficies se recalculan solas con `actualizar_lamina`; las vías salen por diferencia.
